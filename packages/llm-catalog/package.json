@@ -1,0 +1,13 @@
+{
+  "name": "@radarmatrix/llm-catalog",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Free-tier LLM provider catalog sourced from awesome-free-llm-apis and freellmapi",
+  "type": "commonjs",
+  "main": "catalog.json",
+  "files": [
+    "catalog.json",
+    "README.md"
+  ],
+  "license": "MIT"
+}
