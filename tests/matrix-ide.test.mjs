@@ -11,8 +11,7 @@
  * Exit code is non-zero on any failure.
  */
 
-import { mkdtempSync, rmSync } from 'node:fs';
-import { tmpdir } from 'node:os';
+import { mkdirSync, rmSync } from 'node:fs';
 import { join, dirname } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { createRequire } from 'node:module';
@@ -50,20 +49,34 @@ function assertEqual(actual, expected, message) {
   if (a !== e) throw new Error(`${message}\n      expected: ${e}\n      actual:   ${a}`);
 }
 
-/** Bundle the IDE modules to ESM in a temp dir and import them. */
+/**
+ * Bundle the IDE modules to ESM and import them.
+ *
+ * The build output goes to a FIXED directory inside the console app so the
+ * import specifiers below can be string literals. The repository's
+ * "Check trusted authority import boundary" step (scripts/check-authority-
+ * boundary.mjs) rejects any non-literal dynamic import, because a computed
+ * specifier cannot be statically audited. A literal specifier keeps this
+ * suite inside that policy while still exercising the REAL bundled source.
+ *
+ * The directory is gitignored and removed after the run.
+ */
+const IDE_BUILD_DIR = join(consoleRoot, '.ide-test-build');
+
 async function loadIdeModules() {
-  const outDir = mkdtempSync(join(tmpdir(), 'matrix-ide-'));
+  rmSync(IDE_BUILD_DIR, { recursive: true, force: true });
+  mkdirSync(IDE_BUILD_DIR, { recursive: true });
   await build({
     input: join(consoleRoot, 'src', 'ide', 'workspace.ts'),
-    output: { dir: outDir, format: 'esm', entryFileNames: '[name].mjs' },
+    output: { dir: IDE_BUILD_DIR, format: 'esm', entryFileNames: '[name].mjs' },
   });
   await build({
     input: join(consoleRoot, 'src', 'ide', 'terminal.ts'),
-    output: { dir: outDir, format: 'esm', entryFileNames: '[name].mjs' },
+    output: { dir: IDE_BUILD_DIR, format: 'esm', entryFileNames: '[name].mjs' },
   });
-  const workspaceModule = await import(pathToFileURL(join(outDir, 'workspace.mjs')).href);
-  const terminalModule = await import(pathToFileURL(join(outDir, 'terminal.mjs')).href);
-  return { workspaceModule, terminalModule, cleanup: () => rmSync(outDir, { recursive: true, force: true }) };
+  const workspaceModule = await import('../apps/matrix-console/.ide-test-build/workspace.mjs');
+  const terminalModule = await import('../apps/matrix-console/.ide-test-build/terminal.mjs');
+  return { workspaceModule, terminalModule, cleanup: () => rmSync(IDE_BUILD_DIR, { recursive: true, force: true }) };
 }
 
 export async function runAllTests() {

@@ -198,6 +198,175 @@ async function chat(opts) {
   };
 }
 
+/**
+ * Pick a model id for a provider.
+ *
+ * If the caller asked for a specific model and this provider offers it, use
+ * it. Otherwise fall back to the provider's first catalog model, so a
+ * provider can still serve the request during failover.
+ */
+function pickModel(provider, requestedModel) {
+  const models = provider.models || [];
+  if (requestedModel && models.some((m) => m.id === requestedModel)) {
+    return requestedModel;
+  }
+  return models.length > 0 ? models[0].id : null;
+}
+
+/**
+ * Build the ordered failover chain.
+ *
+ * Order (deliberate):
+ *   1. `preferredProviderId`, if given and usable — the caller's first choice.
+ *   2. Keyless providers — no credential, so they can always be attempted.
+ *   3. Keyed providers whose credential is present in the environment.
+ *
+ * Keyed providers with no credential are EXCLUDED rather than attempted and
+ * failed: there is no point spending a round trip to learn what the
+ * environment already tells us.
+ *
+ * @param {object} [opts]
+ * @param {string} [opts.preferredProviderId]
+ * @param {string} [opts.model]        requested model id (may not exist everywhere)
+ * @param {object} [opts.env]
+ * @param {string[]} [opts.only]       restrict to these provider ids
+ * @param {string[]} [opts.exclude]    drop these provider ids
+ * @returns {Array<{providerId:string,name:string,model:string,keyless:boolean}>}
+ */
+function buildFallbackChain(opts = {}) {
+  const {
+    preferredProviderId,
+    model,
+    env = process.env,
+    only = null,
+    exclude = [],
+  } = opts;
+
+  const onlySet = only ? new Set(only) : null;
+  const excludeSet = new Set(exclude);
+  const providers = loadCatalog().providers;
+
+  const usable = (p) => {
+    if (onlySet && !onlySet.has(p.id)) return false;
+    if (excludeSet.has(p.id)) return false;
+    if (p.keyless) return true;
+    return isConfigured(p.id, env);
+  };
+
+  const toEntry = (p) => ({
+    providerId: p.id,
+    name: p.name,
+    model: pickModel(p, model),
+    keyless: Boolean(p.keyless),
+  });
+
+  const chain = [];
+  const seen = new Set();
+  const push = (p) => {
+    if (!p || seen.has(p.id) || !usable(p)) return;
+    const entry = toEntry(p);
+    if (!entry.model) return; // provider has no models to call
+    seen.add(p.id);
+    chain.push(entry);
+  };
+
+  if (preferredProviderId) {
+    push(providers.find((p) => p.id === preferredProviderId));
+  }
+  for (const p of providers) if (p.keyless) push(p);
+  for (const p of providers) if (!p.keyless) push(p);
+
+  return chain;
+}
+
+/**
+ * Send a chat completion, failing over across providers.
+ *
+ * Tries each provider in `buildFallbackChain` order and returns the first
+ * success. A provider that errors — rate limit (HTTP 429), auth failure,
+ * network error, malformed response — is recorded and the next provider is
+ * tried. Only when EVERY candidate fails does this throw, and the thrown
+ * error carries the full attempt log so the caller can see what happened.
+ *
+ * @param {object} opts  same as chat(), plus:
+ * @param {string} [opts.preferredProviderId]
+ * @param {string[]} [opts.only]
+ * @param {string[]} [opts.exclude]
+ * @param {Function} [opts.onAttempt]  called with (entry, error|null) per try
+ */
+async function chatWithFallback(opts = {}) {
+  const {
+    messages,
+    maxTokens = 256,
+    temperature,
+    env = process.env,
+    fetchImpl = globalThis.fetch,
+    preferredProviderId,
+    only = null,
+    exclude = [],
+    onAttempt,
+  } = opts;
+
+  if (!Array.isArray(messages) || messages.length === 0) {
+    throw new LLMProviderError('BAD_REQUEST', 'messages must be a non-empty array');
+  }
+
+  const chain = buildFallbackChain({
+    preferredProviderId,
+    model: opts.model,
+    env,
+    only,
+    exclude,
+  });
+
+  if (chain.length === 0) {
+    throw new LLMProviderError(
+      'NO_PROVIDER_AVAILABLE',
+      'No usable LLM provider: none are keyless and no keyed provider has a credential configured.',
+      { attempts: [] },
+    );
+  }
+
+  const attempts = [];
+
+  for (const entry of chain) {
+    try {
+      const result = await chat({
+        providerId: entry.providerId,
+        model: entry.model,
+        messages,
+        maxTokens,
+        temperature,
+        env,
+        fetchImpl,
+      });
+      attempts.push({ providerId: entry.providerId, model: entry.model, ok: true });
+      if (typeof onAttempt === 'function') onAttempt(entry, null);
+      return { ...result, attempts, fellBack: attempts.length > 1 };
+    } catch (error) {
+      const record = {
+        providerId: entry.providerId,
+        model: entry.model,
+        ok: false,
+        code: error?.code || 'UNKNOWN',
+        status: error?.status ?? null,
+        message: error?.message || String(error),
+      };
+      attempts.push(record);
+      if (typeof onAttempt === 'function') onAttempt(entry, error);
+      // Fall through to the next provider. Every failure mode is retryable
+      // elsewhere: rate limits are per-provider, credentials are per-provider,
+      // and a network fault at one host says nothing about the next.
+    }
+  }
+
+  throw new LLMProviderError(
+    'ALL_PROVIDERS_FAILED',
+    `All ${attempts.length} provider(s) in the fallback chain failed.`,
+    { attempts },
+  );
+}
+
 module.exports = {
   LLMProviderError,
   loadCatalog,
@@ -207,6 +376,9 @@ module.exports = {
   isConfigured,
   listModels,
   findModel,
+  pickModel,
+  buildFallbackChain,
   chat,
+  chatWithFallback,
   CATALOG_PATH,
 };

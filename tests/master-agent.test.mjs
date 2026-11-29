@@ -3,7 +3,7 @@
  *
  * These assert the two things the brief actually promises:
  *   1. "load agent from the repo" resolves the master agent with every skill,
- *      every workflow prompt and every knowledge cue integrated — in one call,
+ *      every workflow prompt and every knowledge cue cue integrated — in one call,
  *      with no manual assembly, and without executing anything.
  *   2. The upgrade script captures, reconciles, versions and records knowledge,
  *      and is idempotent on repeat input.
@@ -109,11 +109,11 @@ test('L7: the load performs no execution', () => {
   assert.equal(load.execution.externalActionsPerformed, false);
 });
 
-test('L8: inventory verifies all imported resource classes and exact hashes', () => {
+test('L9: inventory verifies all imported resource classes and exact hashes', () => {
   const result = verifyInventory();
   assert.equal(result.complete, true);
   assert.deepEqual(result.unresolved, []);
-  assert.equal(result.manifest.counts.skills, 13);
+  assert.equal(result.manifest.counts.skills, 14);
   assert.equal(result.manifest.counts.workflows, 15);
   assert.equal(result.manifest.counts.references, 4);
   assert.equal(result.manifest.counts.sourceDocuments, 5);

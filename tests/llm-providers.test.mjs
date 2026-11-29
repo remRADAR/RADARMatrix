@@ -21,7 +21,9 @@ const {
   isConfigured,
   listModels,
   findModel,
+  buildFallbackChain,
   chat,
+  chatWithFallback,
   LLMProviderError,
 } = require('../apps/mcp-server/src/runtime/llm-providers.cjs');
 
@@ -106,6 +108,122 @@ export async function runAllTests() {
     const hit = findModel('openai/gpt-oss-120b');
     assert.ok(hit);
     assert.equal(hit.providerId, 'groq');
+  });
+
+  // --- fallback chain ----------------------------------------------------
+  check('chain puts keyless providers before keyed ones', () => {
+    const chain = buildFallbackChain({ env: { GROQ_API_KEY: 'x' } });
+    const firstKeyed = chain.findIndex((e) => !e.keyless);
+    const lastKeyless = chain.map((e) => e.keyless).lastIndexOf(true);
+    assert.ok(lastKeyless >= 0, 'expected keyless providers in chain');
+    assert.ok(firstKeyed === -1 || lastKeyless < firstKeyed, 'keyless must precede keyed');
+  });
+  check('chain excludes keyed providers with no credential', () => {
+    const chain = buildFallbackChain({ env: {} });
+    assert.ok(chain.every((e) => e.keyless), 'only keyless providers should remain');
+    assert.ok(!chain.some((e) => e.providerId === 'groq'), 'groq has no key here');
+  });
+  check('chain includes a keyed provider once its credential is set', () => {
+    const chain = buildFallbackChain({ env: { GROQ_API_KEY: 'x' } });
+    assert.ok(chain.some((e) => e.providerId === 'groq'));
+  });
+  check('preferred provider is tried first', () => {
+    const chain = buildFallbackChain({ preferredProviderId: 'groq', env: { GROQ_API_KEY: 'x' } });
+    assert.equal(chain[0].providerId, 'groq');
+  });
+  check('preferred provider with no credential is not forced in', () => {
+    const chain = buildFallbackChain({ preferredProviderId: 'groq', env: {} });
+    assert.ok(!chain.some((e) => e.providerId === 'groq'));
+  });
+  check('exclude removes a provider from the chain', () => {
+    const chain = buildFallbackChain({ env: {}, exclude: ['ovhcloud-ai-endpoints'] });
+    assert.ok(!chain.some((e) => e.providerId === 'ovhcloud-ai-endpoints'));
+  });
+  check('only restricts the chain to the named providers', () => {
+    const chain = buildFallbackChain({ env: {}, only: ['llm7-io'] });
+    assert.deepEqual(chain.map((e) => e.providerId), ['llm7-io']);
+  });
+  check('requested model is kept when the provider offers it', () => {
+    const chain = buildFallbackChain({ env: {}, only: ['ovhcloud-ai-endpoints'], model: 'gpt-oss-120b' });
+    assert.equal(chain[0].model, 'gpt-oss-120b');
+  });
+  check('requested model falls back to the provider default when absent', () => {
+    const chain = buildFallbackChain({ env: {}, only: ['llm7-io'], model: 'not-a-real-model' });
+    assert.equal(chain[0].model, 'gpt-oss:20b');
+  });
+
+  // --- failover behaviour (fake fetch, no network) -----------------------
+  const okResponse = (content) => ({
+    ok: true,
+    status: 200,
+    text: async () => JSON.stringify({ model: 'm', choices: [{ message: { content } }], usage: {} }),
+  });
+  const errResponse = (status) => ({
+    ok: false,
+    status,
+    text: async () => JSON.stringify({ error: `HTTP ${status}` }),
+  });
+
+  const failover = await (async () => {
+    const calls = [];
+    const fakeFetch = async (url) => {
+      calls.push(url);
+      // First provider rate-limits, second succeeds.
+      return calls.length === 1 ? errResponse(429) : okResponse('OK');
+    };
+    const result = await chatWithFallback({
+      messages: [{ role: 'user', content: 'hi' }],
+      env: {},
+      only: ['ovhcloud-ai-endpoints', 'llm7-io'],
+      fetchImpl: fakeFetch,
+    });
+    return { result, calls };
+  })();
+  check('falls through a rate-limited provider to the next', () => {
+    assert.equal(failover.calls.length, 2, 'expected two attempts');
+    assert.equal(failover.result.content, 'OK');
+    assert.equal(failover.result.fellBack, true);
+    assert.equal(failover.result.attempts[0].ok, false);
+    assert.equal(failover.result.attempts[0].status, 429);
+    assert.equal(failover.result.attempts[1].ok, true);
+  });
+
+  const allFail = await (async () => {
+    try {
+      await chatWithFallback({
+        messages: [{ role: 'user', content: 'hi' }],
+        env: {},
+        only: ['ovhcloud-ai-endpoints', 'llm7-io'],
+        fetchImpl: async () => errResponse(503),
+      });
+      return null;
+    } catch (error) {
+      return error;
+    }
+  })();
+  check('throws ALL_PROVIDERS_FAILED with the attempt log when every provider fails', () => {
+    assert.ok(allFail, 'expected a throw');
+    assert.equal(allFail.code, 'ALL_PROVIDERS_FAILED');
+    assert.equal(allFail.attempts.length, 2);
+    assert.ok(allFail.attempts.every((a) => a.ok === false));
+  });
+
+  const noProvider = await (async () => {
+    try {
+      await chatWithFallback({
+        messages: [{ role: 'user', content: 'hi' }],
+        env: {},
+        only: ['groq'], // keyed, no credential
+        fetchImpl: async () => okResponse('x'),
+      });
+      return null;
+    } catch (error) {
+      return error;
+    }
+  })();
+  check('throws NO_PROVIDER_AVAILABLE when nothing is usable', () => {
+    assert.ok(noProvider, 'expected a throw');
+    assert.equal(noProvider.code, 'NO_PROVIDER_AVAILABLE');
   });
 
   // --- live keyless call (network) --------------------------------------

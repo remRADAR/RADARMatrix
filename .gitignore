@@ -13,6 +13,9 @@ apps/matrix-console/node_modules/
 apps/matrix-console/dist/
 apps/matrix-console/*.tsbuildinfo
 
+# Matrix IDE test suite build output (tests/matrix-ide.test.mjs)
+apps/matrix-console/.ide-test-build/
+
 # Local environment files (secrets must never be committed)
 .env
 .env.*
