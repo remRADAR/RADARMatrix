@@ -24,6 +24,7 @@
     "verify-agent": "node scripts/upgrade-master-agent.mjs --verify",
     "manifest:agent": "node scripts/rebuild-skill-manifest.mjs",
     "test:master-agent": "RADARMATRIX_RUNTIME_MODE=test node tests/master-agent.test.mjs",
+    "test:llm-providers": "node tests/llm-providers.test.mjs",
     "test:m2-3-1": "node tests/m2-3-1-boundary-contracts.test.mjs",
     "typecheck:matrix-console": "npm --prefix apps/matrix-console run typecheck"
   },
