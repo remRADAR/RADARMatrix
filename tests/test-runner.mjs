@@ -74,6 +74,7 @@
  *   boundary — traversal in every encoding, base-URL/origin pinning,
  *   query-parameter injection, operation-definition integrity)
  * - master-agent.test.mjs (master-agent load contract + self-upgrade)
+ * - llm-providers.test.mjs (free-LLM catalog wiring + credential contract)
  */
 
 import { runAllTests as runGatewayTests } from "./v0.7-gateway.test.mjs";
@@ -93,6 +94,7 @@ import { runAllTests as runM231BoundaryContracts } from "./m2-3-1-boundary-contr
 import { runAllTests as runM3GithubReadonly } from "./github-readonly.test.mjs";
 import { runAllTests as runM3GithubPathBoundary } from "./github-readonly-path-boundary.test.mjs";
 import { runAllTests as runMasterAgentTests } from "./master-agent.test.mjs";
+import { runAllTests as runLlmProviderTests } from "./llm-providers.test.mjs";
 
 console.log("\n");
 console.log("╔═════════════════════════════════════════╗");
@@ -120,6 +122,7 @@ const suites = [
   { name: "▶ M3 GitHub Read-Only Runtime Adapter Tests (HMAC grants + atomic reservation)", run: runM3GithubReadonly },
   { name: "▶ Phase 4.1 GitHub Read-Only Path Boundary Tests (traversal, origin, query)", run: runM3GithubPathBoundary },
   { name: "▶ RADAR Master Agent Tests (load contract + self-upgrade)", run: runMasterAgentTests },
+  { name: "▶ LLM Provider Registry Tests (free-LLM catalog wiring + credential contract)", run: runLlmProviderTests },
 ];
 
 const results = [];
