@@ -97,6 +97,7 @@ import { runAllTests as runM3GithubPathBoundary } from "./github-readonly-path-b
 import { runAllTests as runMasterAgentTests } from "./master-agent.test.mjs";
 import { runAllTests as runLlmProviderTests } from "./llm-providers.test.mjs";
 import { runAllTests as runLaboratoryTests } from "./laboratory.test.mjs";
+import { runAllTests as runCoreApiTests } from "./core-api.test.mjs";
 
 console.log("\n");
 console.log("╔═════════════════════════════════════════╗");
@@ -126,6 +127,7 @@ const suites = [
   { name: "▶ RADAR Master Agent Tests (load contract + self-upgrade)", run: runMasterAgentTests },
   { name: "▶ LLM Provider Registry Tests (free-LLM catalog wiring + credential contract)", run: runLlmProviderTests },
   { name: "▶ Laboratory Tests (isolation, task ledger, approval gate)", run: runLaboratoryTests },
+  { name: "▶ M4 Core API + Inference Gateway Tests (repo file access, OpenAI/Anthropic-compatible routes)", run: runCoreApiTests },
 ];
 
 const results = [];

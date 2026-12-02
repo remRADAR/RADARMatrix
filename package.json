@@ -15,6 +15,7 @@
     "test:d1-local": "node tests/d1-worker-local.test.mjs",
     "typecheck": "tsc -p tsconfig.json",
     "build:matrix-console": "npm --prefix apps/matrix-console run build",
+    "console:serve": "node apps/matrix-console/server.mjs",
     "test:matrix-console": "node tests/matrix-console-smoke.mjs",
     "create:cloudflare-manifest": "node scripts/create-cloudflare-assets-manifest.mjs",
     "deploy:matrix-console:wrangler": "bash scripts/deploy-matrix-console-wrangler.sh",
@@ -26,6 +27,7 @@
     "test:master-agent": "RADARMATRIX_RUNTIME_MODE=test node tests/master-agent.test.mjs",
     "test:llm-providers": "node tests/llm-providers.test.mjs",
     "test:laboratory": "node tests/laboratory.test.mjs",
+    "test:core-api": "RADARMATRIX_RUNTIME_MODE=test node tests/core-api.test.mjs",
     "test:m2-3-1": "node tests/m2-3-1-boundary-contracts.test.mjs",
     "typecheck:matrix-console": "npm --prefix apps/matrix-console run typecheck"
   },

@@ -48,7 +48,7 @@ function validateRelativePath(rawPath) {
     throw new CoreApiError('BAD_PATH', 'absolute paths are not accepted', 400);
   }
   const normalized = path.posix.normalize(rawPath.replace(/\\/g, '/'));
-  if (normalized === '.' || normalized === '..' || normalized.startsWith('../') || normalized.startsWith('/')) {
+  if (normalized === '..' || normalized.startsWith('../') || normalized.startsWith('/')) {
     throw new CoreApiError('PATH_ESCAPES_ROOT', 'path traversal outside the repository root is denied', 403);
   }
   for (const segment of normalized.split('/')) {
