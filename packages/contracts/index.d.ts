@@ -866,3 +866,98 @@ export interface VerificationReport {
    */
   readonly notes?: string;
 }
+
+// ============================================================================
+// M4 SECTION (2026-11-29) — Matrix IDE Core API + inference gateway contracts
+// ============================================================================
+// Rule 9 proposal (type-only). Two seams:
+//
+// 1. Core API (repo file access): the Matrix IDE gains an OPTIONAL second
+//    workspace source — the real repository — served by the Matrix Console
+//    Core API server. Browsing/opening is read-only by default; writing is
+//    fail-closed behind an explicit owner switch and never touches protected
+//    paths. Every response states its truth: the IDE must show WHICH source
+//    (virtual or repository) it is bound to and must never blend them.
+//
+// 2. Inference gateway (OpenAI-compatible surface): /v1/models and
+//    /v1/chat/completions (plus an Anthropic /v1/messages adaptation) served
+//    on top of the EXISTING credential-aware llm-catalog client. The route
+//    surface shape is adopted from the OpenAI/Anthropic-compatible gateway
+//    pattern; no third-party proxy code, account pools, or upstream-session
+//    machinery is imported (AGPL-3.0 source; also incompatible with this
+//    repository's fail-closed credential law). Failover stays inside the
+//    owner-configured provider catalog.
+
+/** Repo-relative path INSIDE the served repository root. Never absolute,
+ * never containing `..` segments; the server re-verifies confinement. */
+export type RepoRelativePath = string;
+
+/** Directories the Core API refuses to list, read or write. Always denied. */
+export type CoreApiDenylistEntry = ".git" | ".env" | "node_modules" | ".data" | ".vibe";
+
+export interface CoreFileEntry {
+  readonly name: string;
+  readonly path: RepoRelativePath;
+  readonly kind: "file" | "directory";
+  readonly size_bytes?: number;
+}
+
+export interface CoreTreeResult {
+  readonly path: RepoRelativePath;
+  readonly entries: readonly CoreFileEntry[];
+  readonly truncated: boolean;
+}
+
+export interface CoreFileContent {
+  readonly path: RepoRelativePath;
+  readonly content: string;
+  readonly size_bytes: number;
+  /** Server-side revision marker (content sha-256) for optimistic writes. */
+  readonly revision: string;
+}
+
+export interface CoreFileWriteRequest {
+  readonly path: RepoRelativePath;
+  readonly content: string;
+  /** Revision the client last saw; a mismatch is a conflict (409). */
+  readonly base_revision?: string;
+}
+
+export interface CoreFileWriteResult {
+  readonly path: RepoRelativePath;
+  readonly revision: string;
+  readonly written_at: ISO8601Timestamp;
+}
+
+/** OpenAI-compatible model listing item served from the llm-catalog. */
+export interface InferenceModelDescriptor {
+  readonly id: string;
+  readonly object: "model";
+  readonly owned_by: string;
+  readonly keyless: boolean;
+  readonly configured: boolean;
+}
+
+export interface InferenceModelList {
+  readonly object: "list";
+  readonly data: readonly InferenceModelDescriptor[];
+}
+
+/** Non-streaming v1. Streaming is refused honestly (400), not faked. */
+export interface InferenceChatCompletionResponse {
+  readonly id: string;
+  readonly object: "chat.completion";
+  readonly created: number;
+  readonly model: string;
+  readonly provider_id: string;
+  readonly choices: readonly {
+    readonly index: number;
+    readonly message: { readonly role: "assistant"; readonly content: string | null };
+    readonly finish_reason: "stop" | "length";
+  }[];
+  readonly usage: {
+    readonly prompt_tokens: number | null;
+    readonly completion_tokens: number | null;
+    readonly total_tokens: number | null;
+  } | null;
+}
