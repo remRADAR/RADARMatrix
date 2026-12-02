@@ -179,7 +179,7 @@ export function MatrixIDE({ onExit }: MatrixIDEProps) {
 
   useEffect(() => {
     let cancelled = false;
-    probeCoreApi().then((status) => {
+    void probeCoreApi().then((status) => {
       if (!cancelled) setCoreStatus(status);
     });
     return () => {
@@ -433,7 +433,7 @@ export function MatrixIDE({ onExit }: MatrixIDEProps) {
         if (entry.kind === 'file') files.push(`${REPO_ROOT}/${entry.path}`);
       }
     }
-    return files.sort();
+    return files.sort((a, b) => a.localeCompare(b));
   }, [repoEntries]);
 
   const paletteResults = useMemo(() => {

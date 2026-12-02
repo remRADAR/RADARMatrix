@@ -87,7 +87,7 @@ function useInference() {
 
   useEffect(() => {
     let cancelled = false;
-    (async () => {
+    void (async () => {
       try {
         const response = await fetch('/v1/models');
         if (!response.ok) throw new Error(String(response.status));
