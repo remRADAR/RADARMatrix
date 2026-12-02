@@ -21,6 +21,14 @@ import {
   type VirtualWorkspace,
 } from './workspace';
 import { runCommand, type TerminalResult } from './terminal';
+import {
+  coreRead,
+  coreTree,
+  coreWrite,
+  probeCoreApi,
+  type CoreApiStatus,
+  type CoreFileEntry,
+} from './coreClient';
 import './ide.css';
 
 interface Tab {
@@ -29,6 +37,8 @@ interface Tab {
   saved: string;
   /** Current buffer text. */
   draft: string;
+  /** Core API content revision — present only for repository-source tabs. */
+  revision?: string;
 }
 
 interface TerminalLine {
@@ -121,6 +131,23 @@ export interface MatrixIDEProps {
   onExit?: () => void;
 }
 
+const REPO_ROOT = '/repository';
+
+function repoRelativeOf(path: string): string {
+  return path.startsWith(`${REPO_ROOT}/`) ? path.slice(REPO_ROOT.length + 1) : '';
+}
+
+function buildRepoTree(entries: Map<string, CoreFileEntry[]>): TreeNode {
+  const childrenOf = (relative: string): TreeNode[] =>
+    (entries.get(relative) ?? []).map((entry): TreeNode => {
+      if (entry.kind === 'directory') {
+        return { name: entry.name, path: `${REPO_ROOT}/${entry.path}`, kind: 'dir', children: childrenOf(entry.path) };
+      }
+      return { name: entry.name, path: `${REPO_ROOT}/${entry.path}`, kind: 'file', children: [] };
+    });
+  return { name: 'RADARMATRIX', path: REPO_ROOT, kind: 'dir', children: childrenOf('') };
+}
+
 export function MatrixIDE({ onExit }: MatrixIDEProps) {
   const workspaceRef = useRef<VirtualWorkspace | null>(null);
   if (!workspaceRef.current) workspaceRef.current = createSeedWorkspace();
@@ -143,10 +170,37 @@ export function MatrixIDE({ onExit }: MatrixIDEProps) {
   const [paletteOpen, setPaletteOpen] = useState(false);
   const [paletteQuery, setPaletteQuery] = useState('');
 
+  // Core API (repository source). Unavailable = the static console build;
+  // the IDE then stays entirely in its virtual workspace mode.
+  const [coreStatus, setCoreStatus] = useState<CoreApiStatus | null>(null);
+  const [source, setSource] = useState<'virtual' | 'repository'>('virtual');
+  const [repoEntries, setRepoEntries] = useState<Map<string, CoreFileEntry[]>>(new Map());
+  const [repoLoadError, setRepoLoadError] = useState<string | null>(null);
+
+  useEffect(() => {
+    let cancelled = false;
+    void probeCoreApi().then((status) => {
+      if (!cancelled) setCoreStatus(status);
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, []);
+
+  const loadRepoDir = useCallback(async (relative: string) => {
+    try {
+      const result = await coreTree(relative);
+      setRepoLoadError(null);
+      setRepoEntries((current) => new Map(current).set(relative, result.entries));
+    } catch (error) {
+      setRepoLoadError(error instanceof Error ? error.message : 'the Core API request failed');
+    }
+  }, []);
+
   const terminalScroll = useRef<HTMLDivElement | null>(null);
   const terminalInput = useRef<HTMLInputElement | null>(null);
 
-  const tree = useMemo(() => workspace.tree('/workspace'), [workspace, treeVersion]);
+  const tree = useMemo(() => (source === 'repository' ? buildRepoTree(repoEntries) : workspace.tree('/workspace')), [source, repoEntries, workspace, treeVersion]);
   const activeTab = tabs.find((tab) => tab.path === activePath) ?? null;
   const dirty = tabs.filter((tab) => tab.draft !== tab.saved);
 
@@ -155,9 +209,74 @@ export function MatrixIDE({ onExit }: MatrixIDEProps) {
     window.setTimeout(() => setToast((current) => (current === message ? null : current)), 2200);
   }, []);
 
-  const openFile = useCallback(
+  const revealInTree = useCallback((path: string) => {
+    const parts = path.split('/').filter(Boolean);
+    setExpanded((current) => {
+      const next = new Set(current);
+      let acc = '';
+      for (const part of parts.slice(0, -1)) {
+        acc += `/${part}`;
+        next.add(acc);
+      }
+      return next;
+    });
+  }, []);
+
+  const toggleNode = useCallback(
     (path: string) => {
+      setExpanded((current) => {
+        const next = new Set(current);
+        if (next.has(path)) {
+          next.delete(path);
+        } else {
+          next.add(path);
+          if (source === 'repository' && path.startsWith(`${REPO_ROOT}/`)) {
+            const relative = repoRelativeOf(path);
+            void loadRepoDir(relative);
+          }
+        }
+        return next;
+      });
+    },
+    [source, loadRepoDir],
+  );
+
+  const switchSource = useCallback(
+    (next: 'virtual' | 'repository') => {
+      if (next === source) return;
+      if (next === 'repository') {
+        if (!coreStatus || coreStatus.mode === 'unavailable') {
+          flash('The Core API is not attached — the repository source is unavailable');
+          return;
+        }
+        void loadRepoDir('');
+      }
+      setSource(next);
+      setExpanded(new Set(next === 'repository' ? [REPO_ROOT] : ['/workspace', '/workspace/src', '/workspace/src/ide', '/workspace/docs']));
+    },
+    [source, coreStatus, flash, loadRepoDir],
+  );
+
+  const openFile = useCallback(
+    async (path: string) => {
       const target = normalizePath(path);
+      if (target === REPO_ROOT) return;
+      if (source === 'repository') {
+        const relative = repoRelativeOf(target);
+        if (!relative) return;
+        try {
+          const file = await coreRead(relative);
+          setTabs((current) => {
+            if (current.some((tab) => tab.path === target)) return current;
+            return [...current, { path: target, saved: file.content, draft: file.content, revision: file.revision }];
+          });
+          setActivePath(target);
+        } catch (error) {
+          flash(error instanceof Error ? error.message : 'the Core API read failed');
+        }
+        revealInTree(target);
+        return;
+      }
       const content = workspace.read(target);
       if (content === null) {
         flash(`${target} is not a file in this workspace`);
@@ -168,30 +287,33 @@ export function MatrixIDE({ onExit }: MatrixIDEProps) {
         return [...current, { path: target, saved: content, draft: content }];
       });
       setActivePath(target);
-      // Reveal the file in the tree.
-      const parts = target.split('/').filter(Boolean);
-      setExpanded((current) => {
-        const next = new Set(current);
-        let acc = '';
-        for (const part of parts.slice(0, -1)) {
-          acc += `/${part}`;
-          next.add(acc);
-        }
-        return next;
-      });
+      revealInTree(target);
     },
-    [workspace, flash],
+    [source, workspace, flash, revealInTree],
   );
 
-  const saveActive = useCallback(() => {
+  const saveActive = useCallback(async () => {
     if (!activeTab) return;
+    if (source === 'repository') {
+      const relative = repoRelativeOf(activeTab.path);
+      try {
+        const written = await coreWrite(relative, activeTab.draft, activeTab.revision);
+        setTabs((current) =>
+          current.map((tab) => (tab.path === activeTab.path ? { ...tab, saved: tab.draft, revision: written.revision } : tab)),
+        );
+        flash(`Saved ${basename(activeTab.path)} to the repository via the Core API`);
+      } catch (error) {
+        flash(error instanceof Error ? error.message : 'the Core API write failed; the file is unchanged on disk');
+      }
+      return;
+    }
     workspace.write(activeTab.path, activeTab.draft);
     setTabs((current) =>
       current.map((tab) => (tab.path === activeTab.path ? { ...tab, saved: tab.draft } : tab)),
     );
     setTreeVersion((value) => value + 1);
     flash(`Saved ${basename(activeTab.path)} to the virtual workspace`);
-  }, [activeTab, workspace, flash]);
+  }, [activeTab, source, workspace, flash]);
 
   const closeTab = useCallback(
     (path: string) => {
@@ -304,12 +426,22 @@ export function MatrixIDE({ onExit }: MatrixIDEProps) {
     return () => window.removeEventListener('keydown', onKey);
   }, [saveActive]);
 
+  const repoFileList = useMemo(() => {
+    const files: string[] = [];
+    for (const list of repoEntries.values()) {
+      for (const entry of list) {
+        if (entry.kind === 'file') files.push(`${REPO_ROOT}/${entry.path}`);
+      }
+    }
+    return files.sort((a, b) => a.localeCompare(b));
+  }, [repoEntries]);
+
   const paletteResults = useMemo(() => {
     const needle = paletteQuery.trim().toLowerCase();
-    const files = workspace.allFiles();
+    const files = source === 'repository' ? repoFileList : workspace.allFiles();
     if (!needle) return files.slice(0, 12);
     return files.filter((path) => path.toLowerCase().includes(needle)).slice(0, 12);
-  }, [paletteQuery, workspace, treeVersion]);
+  }, [paletteQuery, source, repoFileList, workspace, treeVersion]);
 
   const totalLines = activeTab ? activeTab.draft.split('\n').length : 0;
   const cursorLine = 1;
@@ -332,22 +464,33 @@ export function MatrixIDE({ onExit }: MatrixIDEProps) {
           <div className="ide-sidebar-head">
             <span>EXPLORER</span>
             <div className="ide-sidebar-actions">
-              <button type="button" title="New file" aria-label="New file" onClick={() => {
-                let index = 1;
-                let path = '/workspace/untitled.ts';
-                while (workspace.has(path)) path = `/workspace/untitled-${++index}.ts`;
-                workspace.write(path, '');
-                setTreeVersion((value) => value + 1);
-                openFile(path);
-              }}>＋</button>
-              <button type="button" title="Collapse folders" aria-label="Collapse folders" onClick={() => setExpanded(new Set(['/workspace']))}>⊟</button>
+              <button
+                type="button"
+                title={source === 'repository' ? (coreStatus?.mode === 'writable' ? 'Repository source — writes enabled via the Core API' : 'Repository source — writes owner-gated') : 'Switch to the repository via the Core API'}
+                aria-label={source === 'repository' ? 'Switch to the virtual workspace' : 'Switch to the repository'}
+                onClick={() => switchSource(source === 'repository' ? 'virtual' : 'repository')}
+              >⌸</button>
+              {source === 'virtual' && (
+                <button type="button" title="New file" aria-label="New file" onClick={() => {
+                  let index = 1;
+                  let path = '/workspace/untitled.ts';
+                  while (workspace.has(path)) path = `/workspace/untitled-${++index}.ts`;
+                  workspace.write(path, '');
+                  setTreeVersion((value) => value + 1);
+                  void openFile(path);
+                }}>＋</button>
+              )}
+              <button type="button" title="Collapse folders" aria-label="Collapse folders" onClick={() => setExpanded(new Set(source === 'repository' ? [REPO_ROOT] : ['/workspace']))}>⊟</button>
             </div>
           </div>
           <div className="ide-workspace-label">
             <span className="ide-ws-dot" aria-hidden="true" />
             <span>RADARMATRIX</span>
-            <em>virtual</em>
+            <em>{source === 'repository' ? `repository · ${coreStatus?.root ?? ''}${coreStatus?.mode === 'writable' ? ' · writes on' : ' · writes gated'}` : 'virtual'}</em>
           </div>
+          {source === 'repository' && repoLoadError && (
+            <div className="ide-repo-error" role="alert">{repoLoadError}</div>
+          )}
           <div className="ide-tree" role="tree" aria-label="Workspace files">
             {tree.children.map((child) => (
               <TreeRow
@@ -356,21 +499,14 @@ export function MatrixIDE({ onExit }: MatrixIDEProps) {
                 depth={0}
                 activePath={activePath}
                 expanded={expanded}
-                onToggle={(path) =>
-                  setExpanded((current) => {
-                    const next = new Set(current);
-                    if (next.has(path)) next.delete(path);
-                    else next.add(path);
-                    return next;
-                  })
-                }
+                onToggle={toggleNode}
                 onOpen={openFile}
               />
             ))}
           </div>
           <div className="ide-sidebar-foot">
-            <span>{workspace.allFiles().length} files</span>
-            <span>{(workspace.size() / 1024).toFixed(1)} KB</span>
+            <span>{source === 'repository' ? `${repoFileList.length} repo files loaded` : `${workspace.allFiles().length} files`}</span>
+            <span>{source === 'repository' ? 'Core API' : `${(workspace.size() / 1024).toFixed(1)} KB`}</span>
           </div>
         </aside>
       )}
@@ -424,7 +560,9 @@ export function MatrixIDE({ onExit }: MatrixIDEProps) {
                 <div><kbd>Ctrl</kbd><kbd>S</kbd><span>Save to the virtual workspace</span></div>
               </div>
               <p className="ide-welcome-note">
-                This workspace is browser-local and in-memory. Nothing is cloned, pushed or executed on a host.
+                {source === 'repository'
+                  ? `Bound to the real repository via the Core API (path-confined, ${coreStatus?.mode === 'writable' ? 'writes owner-enabled' : 'writes owner-gated'}). The terminal stays bound to the virtual workspace.`
+                  : 'This workspace is browser-local and in-memory. Nothing is cloned, pushed or executed on a host.'}
               </p>
             </div>
           )}
@@ -494,9 +632,11 @@ export function MatrixIDE({ onExit }: MatrixIDEProps) {
 
         <div className="ide-status">
           <div className="ide-status-left">
-            <span className="ide-status-branch">⑂ virtual-workspace</span>
+            <span className="ide-status-branch">⑂ {source === 'repository' ? `repository · ${coreStatus?.root ?? ''}` : 'virtual-workspace'}</span>
             <span className="ide-status-item">{dirty.length ? `${dirty.length} unsaved` : 'All changes saved'}</span>
-            <span className="ide-status-item ide-status-warn">No remote · no process execution</span>
+            <span className="ide-status-item ide-status-warn">
+              {source === 'repository' ? 'Core API · path-confined · terminal stays virtual' : 'No remote · no process execution'}
+            </span>
           </div>
           <div className="ide-status-right">
             {activeTab && <span className="ide-status-item">{languageLabel(languageFor(activeTab.path))}</span>}
