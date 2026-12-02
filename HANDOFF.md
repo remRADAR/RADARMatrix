@@ -235,3 +235,23 @@
 - Draft PR: https://github.com/remRADAR/RADARMatrix/pull/12
 - Verification: typecheck, authority-boundary scan, M2.3.1 tests (5 passed), full test suite (14 suites passed), deployment smoke, and diff check all passed.
 - Deployment: not applicable to this security-only branch.
+
+---
+
+## SESSION APPENDIX (2026-11-29 — M4 Core API prep + console restructure, branch `vibe/m4-core-api-chat-03373d`)
+
+Scope: owner-authorized M4 IDE Core-API integration prep + freebuff-style console restructure + inference-gateway route surface. NO production actions, NO merges, NO history rewrites, NO secrets. All other branches and PRs untouched (read-only).
+
+Delivered on the branch (draft PR, owner-gated):
+- `packages/contracts/index.d.ts` — M4 SECTION (type-only Rule 9 proposal): Core-API file contracts (path-confined, denylist, owner-gated writes, sha-256 revisions) + inference-gateway contracts (OpenAI-shaped models/completions, provider fail-closed semantics).
+- `apps/matrix-console/server.mjs` + `server/core-api.cjs` + `server/inference-gateway.cjs` — zero-dependency console server: static build serving, `/healthz`, `/api/core/{status,tree,file}` (realpath confinement, `.git`/`.env*`/`node_modules`/`.data`/`.vibe` denylist, 1 MiB cap, atomic temp+rename writes gated behind `RADARMATRIX_CORE_WRITE=1`, revision-conflict 409), `/v1/models` + `/v1/chat/completions` + `/v1/messages` (+ honest 501 for `/v1/responses` and `count_tokens`), production fail-closed auth, optional `RADARMATRIX_INFERENCE_KEY` bearer gate.
+- `apps/matrix-console/src/App.tsx` + `src/ide/{coreClient.ts,MatrixIDE.tsx}` + styles — freebuff-style persistent chat dock beside the main view on every screen (model picker from `/v1/models`, honest offline/system messages, LIVE PROVIDER only on real answers), RADAR Chat screen shares the same conversation, Matrix IDE gains an explorer source toggle: virtual workspace ⇄ real repository via the Core API (writes surface the exact server denial when owner-gated; terminal stays virtual and says so).
+- `tests/core-api.test.mjs` (18 assertions: traversal/symlink/denylist denial, write gate, atomicity, revision conflicts, OpenAI+Anthropic shapes, keyless end-to-end via stub transport, upstream-failure honesty) wired into `tests/test-runner.mjs` (now 20 suites, all green locally) + `npm run test:core-api`, `npm run console:serve` scripts.
+- `docs/M4-CORE-API-INTEGRATION.md` — boundaries, verification, and the ADOPTION DECISIONS record (below).
+
+Adoption decisions (on the record):
+- CodebuffAI/freebuff (Apache-2.0): architecture pattern only (persistent chat space + main view; the web UI is not in that repository).
+- freebuff2api-wokers (pingmike2 AGPL-3.0; jxjhheric fork carries an unauthorized MIT relicense of the same AGPL code): route-surface SHAPE only. NO code imported; the account-pool/session/ad-flow/detection-evasion machinery is incompatible with this repository's fail-closed credential law and was deliberately not ported. The gateway runs on the EXISTING llm-catalog client with the owner's own providers.
+- Praket7/freebuff-mcp (MIT): honest-boundary conventions adopted (status reporting instead of guessing, explicit read/write annotations, unavailable ≠ empty success). A follow-up owner-gated proposal could add an MCP `radar.chat` tool over these routes; `chatgpt-app-contract.ts` (protected registry) was NOT touched.
+
+Verification on the final head of this branch: `npm test` (20 suites, 0 failures), `npm run typecheck`, console `tsc --noEmit`, `npm run test:matrix-console`, `npm run check:authority-boundary`, loopback HTTP smoke (healthz/models/tree/traversal-denial/unknown-model/static+SPA). Note: the console build regenerates gitignored `dist/` artifacts; locally rebuilt artifacts must be removed before the authority-boundary scan passes (CI builds dist itself — behavior unchanged there).

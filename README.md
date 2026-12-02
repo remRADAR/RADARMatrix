@@ -134,6 +134,7 @@ Brand Studio now has a Live Preview view with an HTTP(S)-only URL form and isola
 - [docs/BRAND-ASSET-APP.md](docs/BRAND-ASSET-APP.md) — Brand-asset application product model
 - [docs/AGENT-ROUTING.md](docs/AGENT-ROUTING.md) — Specialist registry, routing rules, and plan-only boundary
 - [docs/PREVIEW-AND-BROWSER-CONTROL.md](docs/PREVIEW-AND-BROWSER-CONTROL.md) — Sandboxed live preview and trusted host-bridge contract
+- [docs/M4-CORE-API-INTEGRATION.md](docs/M4-CORE-API-INTEGRATION.md) — Matrix IDE Core API, chat-dock restructure, inference gateway boundaries
 
 ### Core Gateway
 
@@ -169,7 +170,9 @@ npm test                    # Run all tests
 npm run test:gateway        # Run gateway tests only
 npm run test:contract        # Run contract tests
 npm run test:agents          # Run route planner and BrandGateway integration tests
+npm run test:core-api        # Run the M4 Core API + inference gateway suite
 npm run brand:dev             # Run the local brand command center
+npm run build:matrix-console && npm run console:serve  # Console + Core API + /v1 inference routes
 ```
 
 ## Next Steps
